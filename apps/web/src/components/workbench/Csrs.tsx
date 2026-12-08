@@ -12,15 +12,16 @@ import { LuListPlus } from "react-icons/lu";
 import { twMerge } from "tailwind-merge";
 import ButtonSecondary from "@/components/(buttons)/ButtonSecondary";
 import PanelBase from "@/components/PanelBase";
-import { NamePill } from "./Registers";
+import { Bits, NamePill } from "./Registers";
 import s from "./Registers.module.scss";
 import { useStored } from "./useStored";
 
-type Format = "hex" | "dec";
+type Format = "hex" | "dec" | "bin";
 
 const FORMATS: { id: Format; label: string; full: string }[] = [
 	{ id: "hex", label: "Hex", full: "Hexadecimal" },
 	{ id: "dec", label: "Dec", full: "Unsigned decimal" },
+	{ id: "bin", label: "Bin", full: "Binary" },
 ];
 
 const ALL_LISTED = CSRS.map((c) => c.address);
@@ -120,9 +121,13 @@ export default function ({ csr, trace }: Props) {
 											: "text-neutral-400 dark:text-neutral-600"
 									}
 								>
-									{format === "hex"
-										? hex32(value)
-										: String(value >>> 0)}
+									{format === "bin" ? (
+										<Bits value={value} />
+									) : format === "hex" ? (
+										hex32(value)
+									) : (
+										String(value >>> 0)
+									)}
 								</span>
 							</div>
 						);

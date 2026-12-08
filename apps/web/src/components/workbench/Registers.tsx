@@ -24,17 +24,18 @@ const FORMATS: { id: Format; short: string; full: string }[] = [
 const nibbles = (value: number) =>
 	(value >>> 0).toString(2).padStart(32, "0").match(/.{4}/g)!;
 
+/** A 32-bit value in binary, nibbles spaced by a margin (not a space) so the gaps stay narrow. */
+export const Bits = ({ value }: { value: number }) => (
+	<span className="flex flex-row gap-[.3rem]">
+		{nibbles(value).map((n, i) => (
+			<span key={i}>{n}</span>
+		))}
+	</span>
+);
+
 const show = (value: number, format: Format): React.ReactNode => {
 	if (format === "dec") return String(value | 0);
-	// Nibbles spaced by a margin, not a space, so the gaps stay narrow.
-	if (format === "bin")
-		return (
-			<span className="flex flex-row gap-[.3rem]">
-				{nibbles(value).map((n, i) => (
-					<span key={i}>{n}</span>
-				))}
-			</span>
-		);
+	if (format === "bin") return <Bits value={value} />;
 	if (format === "hex") return hex32(value);
 	const b = value & 0xff;
 	return b >= 32 && b < 127 ? `'${String.fromCharCode(b)}'` : hex32(value);
