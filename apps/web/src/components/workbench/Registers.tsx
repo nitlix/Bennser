@@ -11,16 +11,30 @@ import { parseValue } from "./parseValue";
 import s from "./Registers.module.scss";
 import { useStored } from "./useStored";
 
-type Format = "hex" | "dec" | "chr";
+type Format = "hex" | "dec" | "bin" | "chr";
 
 const FORMATS: { id: Format; short: string; full: string }[] = [
 	{ id: "hex", short: "Hex", full: "Hexadecimal" },
 	{ id: "dec", short: "Dec", full: "Decimal" },
+	{ id: "bin", short: "Bin", full: "Binary" },
 	{ id: "chr", short: "Char", full: "Character" },
 ];
 
-const show = (value: number, format: Format) => {
+/** 32 bits in nibbles, MSB first. */
+const nibbles = (value: number) =>
+	(value >>> 0).toString(2).padStart(32, "0").match(/.{4}/g)!;
+
+const show = (value: number, format: Format): React.ReactNode => {
 	if (format === "dec") return String(value | 0);
+	// Nibbles spaced by a margin, not a space, so the gaps stay narrow.
+	if (format === "bin")
+		return (
+			<span className="flex flex-row gap-[.3rem]">
+				{nibbles(value).map((n, i) => (
+					<span key={i}>{n}</span>
+				))}
+			</span>
+		);
 	if (format === "hex") return hex32(value);
 	const b = value & 0xff;
 	return b >= 32 && b < 127 ? `'${String.fromCharCode(b)}'` : hex32(value);
@@ -57,14 +71,23 @@ export default function ({ registers, pc, trace, onEdit, onZero }: Props) {
 	} | null>(null);
 	const draft =
 		editing &&
-		parseValue(editing.text, { hex: format === "hex", bits: 32 });
+		parseValue(editing.text, {
+			hex: format === "hex",
+			bin: format === "bin",
+			bits: 32,
+		});
 
 	const open = (reg: number) => {
 		if (reg === 0 || editing?.reg === reg) return;
 		const value = registers[reg]!;
 		setEditing({
 			reg,
-			text: format === "hex" ? hex32(value) : String(value | 0),
+			text:
+				format === "hex"
+					? hex32(value)
+					: format === "bin"
+						? nibbles(value).join(" ")
+						: String(value | 0),
 		});
 	};
 
@@ -116,7 +139,7 @@ export default function ({ registers, pc, trace, onEdit, onZero }: Props) {
 				className="flex-1 min-h-0 overflow-auto pb-[1px]"
 				data-lenis-prevent
 			>
-				<div className={s.table}>
+				<div className={twMerge(s.table, format === "bin" && s.binary)}>
 					<div className={twMerge(s.cell, s.pc)}>
 						<span className="flex flex-row items-center gap-[.5rem] font-sans text-[.8rem] text-neutral-500">
 							<NamePill>PC</NamePill>

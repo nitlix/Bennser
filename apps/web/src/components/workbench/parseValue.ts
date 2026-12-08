@@ -1,14 +1,22 @@
 /**
  * Typed cell value → an unsigned `bits`-wide number, or null if it isn't one. Used by the
  * register table and the memory editor. 0x / 0b / 'c' / a leading minus are explicit; bare
- * digits are hex when `hex` is set (the cell is showing hex), else decimal.
+ * digits are hex when `hex` is set (the cell is showing hex), binary when `bin` is set (spaces
+ * and underscores allowed, as the cell groups nibbles), else decimal.
  */
 export function parseValue(
 	text: string,
-	{ hex, bits }: { hex: boolean; bits: 8 | 32 },
+	{ hex, bin, bits }: { hex: boolean; bin?: boolean; bits: 8 | 32 },
 ): number | null {
 	const max = 2 ** bits - 1;
 	const t = text.trim();
+	if (bin) {
+		const digits = t.replace(/[\s_]/g, "");
+		if (/^[01]+$/.test(digits)) {
+			const value = parseInt(digits, 2);
+			return value <= max ? value : null;
+		}
+	}
 	const char = /^'(.)'?$/u.exec(t);
 	if (char) {
 		const code = char[1]!.codePointAt(0)!;
