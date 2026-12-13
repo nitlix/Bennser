@@ -5,7 +5,7 @@ Bennett's University of Manchester RISC-V dialect, running anywhere: as a CLI an
 ```
 packages/core   bug-compatible TS port of the Manchester RV32 emulator + COMP15111 ecalls + KMD parser
 packages/asm    upstream Manchester assembler compiled to WASM (single-file ESM, no native deps)
-packages/cli    `bennser run prog.s` / `bennser asm prog.s`
+packages/cli    `bennser run prog.s` / `bennser test prog.s` / `bennser asm prog.s`
 apps/web        in-browser visualiser (NNT template / vinext): datapath, registers, memory, step back
 tests/          differential tests vs. the upstream C++ (native build)
 upstream/       Bennett checkout (git-ignored), pinned by upstream.lock.json
@@ -41,6 +41,7 @@ bun run --cwd apps/web dev    # http://localhost:3000
 
 Run assembles and goes straight to the end (or the next breakpoint). Click a line number in the editor to set a breakpoint.
 Keys: ⌘↵ run, → step, ← step back, space run/pause. Panels can be hidden from the View menu, dragged by their title to rearrange, and resized by dragging the gaps.
+Drop autorunner test files (`input/` + `ref/`, a lab folder or the lab zip) on the page to get a **Tests** panel: run them all, compare expected and actual values, or load one test's inputs into the machine and step through it.
 
 ## CLI
 
@@ -64,7 +65,11 @@ bun packages/cli/src/index.ts run tests/programs/hello.s
 echo "hi" | bun packages/cli/src/index.ts run tests/programs/echo_upper.s
 bun packages/cli/src/index.ts run prog.s --trace --regs
 bun packages/cli/src/index.ts asm prog.s -o prog.kmd
+bun packages/cli/src/index.ts test part1.s                       # autorunner tests beside it
+bun packages/cli/src/index.ts run prog.s --set a0=5 --mem var=16 --show t0,var
 ```
+
+`bennser test` reads the COMP15111 autorunner (`riscvauto`) layout: `input/test.N.txt` and `ref/test.N.txt` next to the program. The lab's `.obj` harnesses are encrypted and can't be loaded; `target_fnct` is called directly instead, and `--harness stub.s` can stand in for the rest.
 
 See [NOTES.md](NOTES.md) for the dialect, the ecall table and every emulator quirk we reproduce.
 

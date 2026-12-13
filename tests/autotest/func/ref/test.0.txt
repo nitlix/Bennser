@@ -1,0 +1,3 @@
+BFR  BYTE S           buf  ---> [0, 2, 0, 3, 2, 0, 4, 3]
+REG  WORD S        x10/a0 ---> 3
+CONF      U   source_exits ---> false

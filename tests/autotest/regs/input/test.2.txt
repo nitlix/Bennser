@@ -1,0 +1,1 @@
+REG   WORD S     x10/a0 ---> 0

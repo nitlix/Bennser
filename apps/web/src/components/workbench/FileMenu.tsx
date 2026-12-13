@@ -1,5 +1,6 @@
 "use client";
 
+import type { PickedFile } from "./useFileDrop";
 import { useEffect, useRef, useState } from "react";
 import {
 	LuChevronDown,
@@ -23,8 +24,8 @@ type Props = {
 	onSave: () => void;
 	/** Open a program in the editor (asks first if that would drop unsaved changes). */
 	onOpen: (name: string, text: string, input?: string) => void;
-	/** Import picked files: the first opens, the rest are saved. */
-	onImport: (files: File[]) => void;
+	/** Import picked files: the first program opens, the rest are saved; tests attach. */
+	onImport: (files: PickedFile[]) => void;
 	/** Increments on each successful save; each new value flashes a "Saved" badge. */
 	saveCount: number;
 };
@@ -94,7 +95,8 @@ export default function ({
 	function onPick(e: React.ChangeEvent<HTMLInputElement>) {
 		const picked = [...(e.target.files ?? [])];
 		e.target.value = "";
-		if (picked.length) onImport(picked);
+		if (picked.length)
+			onImport(picked.map((file) => ({ file, path: file.name })));
 	}
 
 	return (
@@ -306,7 +308,7 @@ export default function ({
 			<input
 				ref={picker}
 				type="file"
-				accept=".s,.S,.asm,.txt,text/plain"
+				accept=".s,.S,.asm,.txt,.zip,text/plain,application/zip"
 				multiple
 				className="hidden"
 				onChange={onPick}

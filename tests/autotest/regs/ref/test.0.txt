@@ -1,0 +1,5 @@
+REG  WORD S     x5/t0  ---> 16
+REG  WORD U     x6/t1  ---> 0x2
+MEM  WORD S     total  ---> 118
+MEM  BYTE U     flag   ---> 1
+CONF      U     source_exits ---> true

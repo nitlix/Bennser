@@ -65,6 +65,14 @@ These two are the **oracle** for differential-testing our port.
 - Breakpoints are checked _after_ each instruction (PC match).
 - `minstret` (0xB00) and `instret`/`instreth` count instructions.
 
+## The COMP15111 autorunner (`riscvauto`)
+
+Lab 3/4 tests and the programming test are marked by `riscvauto [obj…] file.s [obj…] [--test-no=N,M]` (lab machines; Mac/Windows builds on the CS wiki, campus only). Each part folder has `run.cmd`, `input/test.N.txt`, `ref/test.N.txt` and sometimes `entry.obj` / `data_segment.obj`. It writes `results.json`, `output.<ts>.<n>.txt` and `console.<ts>.<n>.txt`. In it, `ebreak` dumps registers and selected memory instead of pausing.
+
+- Line format: `<REG|MEM|BFR|CONF> <BYTE|HALF|WORD> <S|U> <name> ---> <value>`; CONF has no size. `MEM … xN/abi` is memory at the register's address. S/U is presentation only.
+- CONF `entry_point` / `target_fnct` (input), `source_exits` (ref). A wrong CONF fails the whole test; in parts 4/5 a non-zero ABI output (bit 0 sp, 1 callee-saved, 2 stack over/underflow, 3 wrote outside the array) halves it.
+- The `.obj` files are binary and look encrypted (same short header, then noise). They hold the harness at address 0, `program_entry`, the `Input*`/`Output*` buffers and the ABI checks; student code goes at `ORG 0x1000` (may use 0x1000–0x10000). We don't load or decode them; see `packages/core/src/autotest.ts` for what we do instead.
+
 ## Proposed architecture
 
 ```

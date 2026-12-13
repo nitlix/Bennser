@@ -1,0 +1,4 @@
+REG  WORD S     x5/t0  ---> 0
+REG  WORD U     x6/t1  ---> 0xf
+MEM  WORD S     total  ---> -1
+CONF      U     source_exits ---> true

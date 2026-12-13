@@ -1,0 +1,3 @@
+BFR   BYTE U           buf ---> "\x01a\x01"
+MEM   BYTE U           len ---> 3
+CONF       U   target_fnct ---> clear

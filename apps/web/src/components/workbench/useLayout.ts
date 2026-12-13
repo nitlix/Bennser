@@ -11,6 +11,7 @@ export const PANELS = [
 	{ id: "registers", title: "Registers" },
 	{ id: "csrs", title: "CSRs" },
 	{ id: "memory", title: "Memory" },
+	{ id: "tests", title: "Tests" },
 ] as const;
 
 export type PanelId = (typeof PANELS)[number]["id"];

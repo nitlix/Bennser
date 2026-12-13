@@ -5,3 +5,4 @@ export * from "./Machine";
 export * from "./registers";
 export * from "./decode";
 export * from "./csrs";
+export * from "./autotest";

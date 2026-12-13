@@ -17,6 +17,7 @@ import Logo from "@/components/Logo";
 import GitHubButton from "@/components/GitHubButton";
 import InstallButton from "@/components/InstallButton";
 import PillBase from "@/components/PillBase";
+import { RETURN_SENTINEL } from "@bennser/core";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import Menu, { MenuItem } from "./Menu";
 import type { LayoutApi } from "./useLayout";
@@ -54,6 +55,9 @@ function status(api: MachineApi): { text: string; tone: string } {
 	if (api.running === "animate")
 		return { text: "Animating", tone: "bg-amber-500 animate-pulse" };
 
+	// A test's target_fnct call came back to the return trap.
+	if (api.reason === "breakpoint" && api.machine.cpu.pc === RETURN_SENTINEL)
+		return { text: "Function returned", tone: "bg-emerald-500" };
 	const where = api.pcLine ? ` on line ${api.pcLine}` : "";
 	const stopped = api.reason && STOPPED[api.reason];
 	if (stopped)

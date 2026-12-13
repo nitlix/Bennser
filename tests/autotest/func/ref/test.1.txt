@@ -1,0 +1,3 @@
+BFR  BYTE U           buf  ---> "\x00a\x00"
+REG  WORD S        x10/a0 ---> 2
+CONF      U   source_exits ---> false

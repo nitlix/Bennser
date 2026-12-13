@@ -14,17 +14,82 @@ import Listing from "./Listing";
 import MemoryView from "./MemoryView";
 import Registers from "./Registers";
 import SourceEditor from "./SourceEditor";
+import Tests from "./Tests";
 import Toolbar from "./Toolbar";
 import { LuUpload } from "react-icons/lu";
 import { twMerge } from "tailwind-merge";
-import { useFileDrop } from "./useFileDrop";
+import { collectTests, isTestFile } from "@bennser/core";
+import { isZip, unzip } from "./unzip";
+import { type PickedFile, useFileDrop } from "./useFileDrop";
 import { DEFAULT_NAME, MAX_IMPORT, normaliseName, useFiles } from "./useFiles";
 import { type PanelId, useLayout } from "./useLayout";
 import { useMachine } from "./useMachine";
 import { useStored } from "./useStored";
+import { mergeTests, useTests } from "./useTests";
 
 const SOURCE_KEY = "bennser:source";
 const BREAKPOINTS_KEY = "bennser:breakpoints";
+
+/** Zips bigger than this aren't lab bundles. */
+const MAX_ZIP = 32 * 1024 * 1024;
+const PROGRAM = /\.(s|asm)$/i;
+const dirOf = (path: string) => path.split("/").slice(0, -1).join("/");
+const baseOf = (path: string) => path.split("/").at(-1) ?? path;
+const byPath = (a: { path: string }, b: { path: string }) =>
+	a.path.localeCompare(b.path, undefined, { numeric: true });
+
+type TextFile = { path: string; text: string; fromZip: boolean };
+
+/**
+ * Read picked or dropped files as text, unpacking zips. Binary files (NULs) are skipped:
+ * quietly inside a zip (PDFs, the lab's .obj harnesses), listed otherwise.
+ */
+async function readImports(list: PickedFile[]) {
+	const texts: TextFile[] = [];
+	const skipped: string[] = [];
+	const decoder = new TextDecoder();
+
+	for (const { file, path } of list) {
+		if (file.size > MAX_ZIP) {
+			skipped.push(path);
+			continue;
+		}
+		// Folders and unreadable files reject.
+		const buffer = await file.arrayBuffer().catch(() => null);
+		if (!buffer) {
+			skipped.push(path);
+			continue;
+		}
+		const bytes = new Uint8Array(buffer);
+		if (isZip(bytes)) {
+			const entries = await unzip(bytes).catch(() => null);
+			if (!entries) skipped.push(path);
+			for (const e of entries ?? []) {
+				const text = decoder.decode(e.bytes);
+				if (e.bytes.length <= MAX_IMPORT && !text.includes("\u0000"))
+					texts.push({
+						path: `${path}/${e.path}`,
+						text,
+						fromZip: true,
+					});
+			}
+			continue;
+		}
+		const text = decoder.decode(bytes);
+		if (file.size > MAX_IMPORT || text.includes("\u0000"))
+			skipped.push(path);
+		else texts.push({ path, text, fromZip: false });
+	}
+
+	const isTest = (f: TextFile) =>
+		/\.txt$/i.test(f.path) && isTestFile(f.text);
+	const tests = texts.filter(isTest);
+	// Inside a zip only .s/.asm count as programs (not READMEs and the like).
+	const programs = texts
+		.filter((f) => !isTest(f) && (!f.fromZip || PROGRAM.test(f.path)))
+		.sort(byPath);
+	return { programs, tests, skipped };
+}
 
 const isTyping = (el: EventTarget | null) =>
 	el instanceof HTMLElement &&
@@ -36,6 +101,19 @@ export default function () {
 	const api = useMachine(EXAMPLES[0]!.source);
 	const layout = useLayout();
 	const files = useFiles(api.source);
+	const tests = useTests(files.name);
+	/** files, but a rename carries the program's tests along. */
+	const filesApi = useMemo(
+		() => ({
+			...files,
+			rename: (next: string) => {
+				tests.move(files.name, next);
+				files.rename(next);
+			},
+		}),
+		[files, tests.move],
+	);
+	const testPicker = useRef<HTMLInputElement>(null);
 	const { machine, lastTrace } = api;
 	const kmd = machine.kmd;
 	const [fontSize, setFontSize] = useStored(
@@ -98,46 +176,58 @@ export default function () {
 	}
 
 	/**
-	 * Import files (Import file… or a drop): the first opens, the rest are saved to the
-	 * browser. A drop (`autosave`) saves unsaved work first instead of asking.
+	 * Import files (Import files… or a drop): the first program opens, the rest are saved
+	 * to the browser. A drop (`autosave`) saves unsaved work first instead of asking.
+	 * Autorunner test files attach to the program in the same folder (a lab zip gives one
+	 * set per part), or to the open program when there's none.
 	 */
-	async function importFiles(list: File[], autosave: boolean) {
-		const skipped: string[] = [];
-		const read = await Promise.all(
-			list.map(async (file) => {
-				if (file.size > MAX_IMPORT) return null;
-				// Folders and unreadable files reject; NULs mean binary.
-				const text = await file.text().catch(() => null);
-				if (text === null || text.includes("\u0000")) return null;
-				return { name: normaliseName(file.name) ?? DEFAULT_NAME, text };
-			}),
-		);
-		const texts = read.filter((t, i) => {
-			if (!t) skipped.push(list[i]!.name);
-			return t !== null;
-		}) as { name: string; text: string }[];
-		const [first, ...rest] = texts;
+	async function importFiles(list: PickedFile[], autosave: boolean) {
+		const { programs, tests: testFiles, skipped } = await readImports(list);
 		const notes = skipped.length
-			? [`Skipped (not an assembly text file): ${skipped.join(", ")}`]
+			? [`Skipped (not a text file): ${skipped.join(", ")}`]
 			: [];
-		if (!first) return alert(notes.join("\n"));
+		const [first, ...rest] = programs;
+		if (!first && !testFiles.length) return alert(notes.join("\n"));
 
-		if (autosave && files.dirty) {
+		const firstName = first
+			? (normaliseName(baseOf(first.path)) ?? DEFAULT_NAME)
+			: null;
+		if (first && autosave && files.dirty) {
 			const error = files.save();
 			if (error) return alert(error);
 			setSaveCount((n) => n + 1);
-		} else if (!autosave && !mayDiscard(first.name)) {
+		} else if (first && !autosave && !mayDiscard(firstName!)) {
 			return;
 		}
 
-		const full = rest.filter(
-			(f) => files.store(f.name, f.text, first.name) === null,
-		);
-		show(first.name, first.text);
+		// Folder → the name its program ended up saved under.
+		const names = new Map<string, string>();
+		if (first) names.set(dirOf(first.path), firstName!);
+		const full: string[] = [];
+		for (const f of rest) {
+			const wanted = normaliseName(baseOf(f.path)) ?? DEFAULT_NAME;
+			const name = files.store(wanted, f.text, firstName ?? undefined);
+			if (name === null) full.push(wanted);
+			else if (!names.has(dirOf(f.path))) names.set(dirOf(f.path), name);
+		}
+
+		const suites = collectTests(testFiles);
+		for (const [dir, cases] of suites) {
+			const owner =
+				names.get(dir) ??
+				(suites.size === 1 ? (firstName ?? files.name) : null) ??
+				normaliseName(baseOf(dir)) ??
+				files.name;
+			if (!mergeTests(owner, cases)) full.push(`tests for ${owner}`);
+		}
+
+		if (first) show(firstName!, first.text);
+		else tests.reload();
 		if (rest.length > full.length) setSaveCount((n) => n + 1);
+		if (suites.size && !layout.visible.has("tests")) layout.show("tests");
 		if (full.length)
 			notes.push(
-				`Browser storage is full, so these weren't saved: ${full.map((f) => f.name).join(", ")}`,
+				`Browser storage is full, so these weren't saved: ${full.join(", ")}`,
 			);
 		if (notes.length) alert(notes.join("\n"));
 	}
@@ -188,7 +278,7 @@ export default function () {
 				title="Source"
 				badge={
 					<FileMenu
-						files={files}
+						files={filesApi}
 						source={api.source}
 						onSave={save}
 						onOpen={open}
@@ -274,6 +364,13 @@ export default function () {
 			/>
 		),
 		csrs: () => <Csrs csr={machine.cpu.csr} trace={lastTrace} />,
+		tests: () => (
+			<Tests
+				tests={tests}
+				api={api}
+				onImport={() => testPicker.current?.click()}
+			/>
+		),
 		memory: () => (
 			<MemoryView
 				memory={machine.cpu.memory}
@@ -298,13 +395,30 @@ export default function () {
 		>
 			<Toolbar api={api} layout={layout} />
 			<Dock layout={layout} render={(id) => panels[id]()} />
+			<input
+				ref={testPicker}
+				type="file"
+				accept=".txt,.zip,.s,.asm,text/plain,application/zip"
+				multiple
+				className="hidden"
+				onChange={(e) => {
+					const picked = [...(e.target.files ?? [])];
+					e.target.value = "";
+					if (picked.length)
+						importFiles(
+							picked.map((file) => ({ file, path: file.name })),
+							false,
+						);
+				}}
+			/>
 			{dropping && (
 				<div className="fixed inset-[.75rem] z-[90] flex flex-col items-center justify-center gap-[.5rem] rounded-[1rem] border-[1px] border-dashed border-neutral-400 dark:border-neutral-600 bg-white/85 dark:bg-black/85 pointer-events-none">
 					<LuUpload size={24} className="text-neutral-500" />
 					<p className="text-[1rem] font-[600]">Drop to import</p>
 					<p className="text-[.875rem] text-neutral-500 text-center text-balance">
-						The first file opens, the rest are saved to this
-						browser.
+						The first program opens, the rest are saved to this
+						browser. Autorunner tests (input/ref files, a lab folder
+						or zip) go to the Tests panel.
 						{files.dirty && ` ${files.name} is saved first.`}
 					</p>
 				</div>

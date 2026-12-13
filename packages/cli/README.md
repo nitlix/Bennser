@@ -25,14 +25,45 @@ npm i -g bennser && bennser run prog.s
 
 ```
 bennser run <file.s|file.kmd> [options]   assemble (if needed) and run
+bennser test <file.s> [options]           run autorunner tests (input/ + ref/)
 bennser asm <file.s> [-o out.kmd]         assemble to KMD
 
+Run:
   -i, --input <text>     ecall input (default: stdin)
   -r, --regs             print registers when the program stops
   -t, --trace            print every instruction with register/memory changes
   -m, --max-steps <n>    step limit (default 50,000,000)
+  -s, --set <reg=v,…>    set registers first: --set a0=5,t1=0xff
+      --mem <lbl=v>      write memory first: --mem var=16 --mem buf:byte=[1,2,3]
+  -e, --entry <label>    start at a label instead of address 0
+  -c, --call <label>     call a function and stop when it returns
+      --load <file>      apply an autorunner input file
+      --show <a0,var,…>  print registers / memory at the end (name[:size])
+      --expect <file>    check an autorunner ref file at the end
+
+Test:
+  -n, --test-no <1,5>    only these tests
+      --tests <dir>      folder holding input/ and ref/ (default: beside the .s)
+      --json <file>      write results as JSON
+
+Both:
+  -D, --def <NAME=v>     define an assembler constant (NAME equ v)
+      --harness <file.s> assemble this first (stands in for a lab .obj)
   -v, --version
 ```
+
+### Autorunner tests
+
+`bennser test part1.s` runs the tests the COMP15111 autorunner (`riscvauto`) uses: `input/test.N.txt` sets registers, memory and the start point, `ref/test.N.txt` lists what must hold afterwards, one field per line:
+
+```
+REG  WORD S   x6/t1        ---> 0xff
+MEM  BYTE U   var          ---> [1, 2, 3]
+CONF      U   target_fnct  ---> clear
+CONF      U   source_exits ---> true
+```
+
+Only the fields in the ref are checked; `S`/`U` only change how values print. `MEM` names a label, or a register holding a pointer (`x10/a0`). The lab's `.obj` harnesses are encrypted, so Bennser can't load them: `target_fnct` is called directly (ra = a return trap, sp = a stack if unset), and `--harness stub.s` can provide `entry_point` or `Input*`/`Output*` labels yourself. The ABI checks those harnesses do aren't reproduced.
 
 Program output (ecalls 0, 2, 3) goes to **stdout**. Traces, registers, errors and the stop reason go to **stderr**, so you can pipe or diff the program output cleanly:
 
@@ -49,6 +80,7 @@ bennser run prog.s --trace --regs 2> trace.txt
 | 0    | Stopped via `ecall` 5                                                                         |
 | 1    | Assembly error (printed as `file:line:col message`)                                           |
 | 2    | Abnormal stop: division by zero, `ebreak`, unknown ecall, out of input, or the step limit hit |
+| 3    | A test failed, or an `--expect` check didn't match                                            |
 
 ## The dialect, briefly
 

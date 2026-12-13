@@ -1,0 +1,1 @@
+REG  WORD S     x5/t0  ---> 0x1

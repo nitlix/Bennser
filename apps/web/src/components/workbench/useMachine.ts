@@ -2,8 +2,11 @@
 
 import type { AssembleError } from "@bennser/asm/browser";
 import {
+	applyInputs,
 	type Kmd,
 	Machine,
+	parseTestFile,
+	RETURN_SENTINEL,
 	type StepTrace,
 	type StopReason,
 } from "@bennser/core";
@@ -118,10 +121,16 @@ export function useMachine(initialSource: string) {
 	const breakpointsEnabledRef = useRef(breakpointsEnabled);
 	breakpointsEnabledRef.current = breakpointsEnabled;
 	const [busy, setBusy] = useState(false);
+	// A test that calls target_fnct itself returns to RETURN_SENTINEL: trap there.
+	const callTrapRef = useRef(false);
 
 	const loaded = assembled !== null;
 	const stale = !loaded || assembled.source !== source;
-	const finished = reason === "stopped" || reason === "div-by-zero";
+	const finished =
+		reason === "stopped" ||
+		reason === "div-by-zero" ||
+		// A test's target_fnct call returned to the trap: nothing left to run.
+		(reason === "breakpoint" && machine.cpu.pc === RETURN_SENTINEL);
 	const lastTrace: StepTrace | null = machine.history.at(-1)?.trace ?? null;
 	const pcLine = stale
 		? null
@@ -133,14 +142,27 @@ export function useMachine(initialSource: string) {
 		[assembled, breakpoints, machine],
 	);
 
+	/** User breakpoints (+ the return trap of a loaded test) → the CPU. */
+	const applyBreakpoints = useCallback(
+		(addresses: number[], enabled: boolean) => {
+			machine.cpu.breakpoints = addresses.map((address) => ({
+				address,
+				active: enabled,
+			}));
+			if (callTrapRef.current)
+				machine.cpu.breakpoints.push({
+					address: RETURN_SENTINEL,
+					active: true,
+				});
+		},
+		[machine],
+	);
+
 	useEffect(() => {
-		machine.cpu.breakpoints = breakpointAddresses.map((address) => ({
-			address,
-			active: breakpointsEnabled,
-		}));
+		applyBreakpoints(breakpointAddresses, breakpointsEnabled);
 		// A trap latched before disabling must not stop the next run chunk.
 		if (!breakpointsEnabled) machine.cpu.trapped = false;
-	}, [breakpointAddresses, breakpointsEnabled, machine]);
+	}, [breakpointAddresses, breakpointsEnabled, machine, applyBreakpoints]);
 
 	const stop = useCallback(
 		(why: StopReason | null) => {
@@ -192,9 +214,12 @@ export function useMachine(initialSource: string) {
 	}, [running, speedIndex, machine, stop]);
 
 	// -------------------------------------------------------------- actions
-	/** Assemble the current source and load it, paused at the first instruction. */
+	/**
+	 * Assemble the current source and load it, paused at the first instruction. Resolves
+	 * to the KMD, or false on an assembly error.
+	 */
 	const load = useCallback(
-		async (text = source, input?: string) => {
+		async (text = source, input?: string): Promise<string | false> => {
 			setBusy(true);
 			setRunning(null);
 			// Lazy: the assembler is ~735 kB of inlined WASM.
@@ -209,20 +234,51 @@ export function useMachine(initialSource: string) {
 
 			setErrors([]);
 			machine.loadKmd(result.kmd);
-			machine.cpu.breakpoints = resolveBreakpoints(
-				machine.kmd,
-				breakpoints,
-			).map((address) => ({
-				address,
-				active: breakpointsEnabledRef.current,
-			}));
+			callTrapRef.current = false;
+			applyBreakpoints(
+				resolveBreakpoints(machine.kmd, breakpoints),
+				breakpointsEnabledRef.current,
+			);
 			if (input) machine.input(input);
 			setAssembled({ source: text, kmd: result.kmd });
 			setReason(null);
 			rerender();
-			return true;
+			return result.kmd;
 		},
-		[machine, source, breakpoints, setRunning],
+		[machine, source, breakpoints, setRunning, applyBreakpoints],
+	);
+
+	/** The current source's KMD, assembling (and loading) first if it changed. */
+	const kmdNow = useCallback(
+		async () => (stale ? load() : assembled!.kmd),
+		[stale, load, assembled],
+	);
+
+	/**
+	 * Load the program fresh and apply an autorunner input file (registers, memory, start
+	 * point), paused there so it can be stepped. Returns the input's problems, if any.
+	 */
+	const loadTest = useCallback(
+		async (input: string | undefined): Promise<string[] | false> => {
+			setRunning(null);
+			const kmd = await kmdNow();
+			if (!kmd) return false;
+			machine.loadKmd(kmd);
+			const parsed = parseTestFile(input ?? "");
+			const applied = applyInputs(machine, parsed);
+			callTrapRef.current = applied.emulatedCall;
+			applyBreakpoints(
+				breakpointAddresses,
+				breakpointsEnabledRef.current,
+			);
+			setReason(null);
+			rerender();
+			return [
+				...parsed.errors.map((e) => `line ${e.line}: ${e.message}`),
+				...applied.errors,
+			];
+		},
+		[kmdNow, machine, applyBreakpoints, breakpointAddresses, setRunning],
 	);
 
 	/** Make sure an up-to-date, not-yet-finished program is loaded. */
@@ -254,6 +310,7 @@ export function useMachine(initialSource: string) {
 
 	const restart = useCallback(async () => {
 		setRunning(null);
+		callTrapRef.current = false;
 		if (stale) {
 			await load();
 			return;
@@ -403,6 +460,8 @@ export function useMachine(initialSource: string) {
 		breakpointsEnabled,
 		setBreakpointsEnabled,
 		load,
+		kmdNow,
+		loadTest,
 		run,
 		animate,
 		pause,
