@@ -42,6 +42,8 @@ export type TestFileError = { line: number; message: string };
 export type TestFile = { fields: TestField[]; errors: TestFileError[] };
 
 const TEST_NAME = /(?:^|\/)(test\.[^/]*?)\.txt$/i;
+/** `console.N.txt`: console input for test.N, fed to ecall 1 (ReadChar). */
+const CONSOLE_NAME = /(?:^|\/)console\.([^/]*?)\.txt$/i;
 
 const LINE =
 	/^\s*(REG|MEM|BFR|CONF)\s+(?:(BYTE|HALF|WORD)\s+)?([SU])\s+(\S+)\s*--->\s*(.*?)\s*$/i;
@@ -155,13 +157,15 @@ export function isTestFile(text: string) {
 
 /**
  * Whether a file should be treated as a test file. One in an `input/` or `ref/` folder, or
- * named `test.N.txt`, counts as soon as it has a `--->` line, so a typo is reported when
+ * named `test.N.txt`, counts as soon as it has a `--->` line (`console.N.txt`, console
+ * input, always counts), so a typo is reported when
  * the test runs instead of the whole file vanishing (and its checks with it). Anything
  * else must parse cleanly.
  */
 export function isTestPath(path: string, text: string) {
 	const normal = path.replace(/\\/g, "/");
 	if (!/\.txt$/i.test(normal)) return false;
+	if (CONSOLE_NAME.test(normal)) return true;
 	const folder = normal.split("/").at(-2)?.toLowerCase();
 	const named =
 		folder === "input" || folder === "ref" || TEST_NAME.test(normal);
@@ -473,6 +477,8 @@ export type TestCase = {
 	/** Raw text of input/test.N.txt and ref/test.N.txt, if present. */
 	input?: string;
 	ref?: string;
+	/** Raw text of input/console.N.txt: console input for ecall 1, if present. */
+	console?: string;
 };
 
 export type TestResult = {
@@ -489,7 +495,7 @@ export type TestResult = {
 
 export type RunTestOptions = {
 	maxSteps?: number;
-	/** Console input fed to ecall 1. */
+	/** Console input fed to ecall 1, when the test has no console file of its own. */
 	stdin?: string;
 };
 
@@ -555,7 +561,12 @@ export function runTest(
 			errors.push(`${label}/${test.name}.txt:${e.line}: ${e.message}`);
 	}
 
-	const { applied, outcome } = runWithInputs(machine, kmdText, input, opts);
+	const stdin =
+		test.console !== undefined ? consoleInput(test.console) : opts.stdin;
+	const { applied, outcome } = runWithInputs(machine, kmdText, input, {
+		...opts,
+		stdin,
+	});
 	errors.push(...applied.errors);
 	const output = String.fromCharCode(...machine.output);
 
@@ -583,8 +594,116 @@ export function runTest(
 }
 
 /**
+ * A console.N.txt as the bytes ReadChar returns: the file's text as is, with Windows line
+ * ends made `\n` (what Enter sends in Bennett's console). Once it runs out the program
+ * waits for input, and the run stops there.
+ */
+export const consoleInput = (text: string) => text.replace(/\r\n?/g, "\n");
+
+/**
+ * The Programming Test's mark curve (Lab 4 handout): share of tests passed → share of
+ * the part's marks, at each 10%. Between the points we interpolate linearly.
+ */
+export const MARK_CURVE: readonly (readonly [number, number])[] = [
+	[0, 0],
+	[0.2, 0],
+	[0.3, 0.1],
+	[0.4, 0.2],
+	[0.5, 0.3],
+	[0.6, 0.5],
+	[0.7, 0.7],
+	[0.8, 0.9],
+	[0.9, 0.95],
+	[1, 1],
+];
+
+export type ScoreOptions = {
+	/**
+	 * The buffer or label holding the harness's ABI check (Output2 in Lab 4 part 4,
+	 * Output1 in part 5). It doesn't count toward partial credit; if it's wrong, the test's
+	 * credit is halved.
+	 */
+	abi?: string | null;
+};
+
+/** Whether a field is the ABI check named in the options. */
+const isAbi = (field: TestField, abi?: string | null) =>
+	!!abi &&
+	field.kind !== "CONF" &&
+	field.kind !== "REG" &&
+	field.name.toLowerCase() === abi.toLowerCase();
+
+/**
+ * How much of one test counts as passed, 0–1; null without a ref. As the Programming
+ * Test marks it: partial credit per correct REG/MEM/BFR output, not counting CONF or the
+ * ABI check. A wrong CONF (source_exits), or a run that couldn't be checked at all, scores
+ * 0; a wrong ABI check halves the rest.
+ */
+export function testCredit(
+	result: TestResult,
+	{ abi }: ScoreOptions = {},
+): number | null {
+	if (result.ok === null) return null;
+	if (result.errors.length || !result.outcome) return 0;
+	if (result.fields.some((f) => f.field.kind === "CONF" && !f.ok)) return 0;
+	const values = result.fields.filter(
+		(f) => f.field.kind !== "CONF" && !isAbi(f.field, abi),
+	);
+	const credit = values.length
+		? values.filter((f) => f.ok).length / values.length
+		: 1;
+	const abiWrong = result.fields.some((f) => isAbi(f.field, abi) && !f.ok);
+	return abiWrong ? credit / 2 : credit;
+}
+
+/** Names a ref could use as the ABI check: its BFR and MEM fields, in order. */
+export function abiCandidates(tests: readonly TestCase[]) {
+	const names = new Set<string>();
+	for (const t of tests)
+		for (const f of parseTestFile(t.ref ?? "").fields)
+			if (f.kind === "BFR" || f.kind === "MEM") names.add(f.name);
+	return [...names];
+}
+
+/** The share of marks for a share of tests passed, by MARK_CURVE. */
+export function markFor(score: number) {
+	const s = Math.min(1, Math.max(0, score));
+	const i = MARK_CURVE.findIndex(([x]) => x >= s);
+	const [x1, y1] = MARK_CURVE[i]!;
+	if (i === 0 || x1 === s) return y1;
+	const [x0, y0] = MARK_CURVE[i - 1]!;
+	return y0 + ((s - x0) / (x1 - x0)) * (y1 - y0);
+}
+
+export type Score = {
+	/** Tests with a ref. */
+	counted: number;
+	/** Sum of their credits: partly passed tests count in part. */
+	credit: number;
+	/** credit / counted, 0–1. */
+	score: number;
+	/** The estimated share of the part's marks, 0–1. */
+	mark: number;
+};
+
+/** Partial-credit score and estimated mark over a suite; null if nothing was checked. */
+export function scoreTests(
+	results: readonly TestResult[],
+	opts: ScoreOptions = {},
+): Score | null {
+	const credits = results
+		.map((r) => testCredit(r, opts))
+		.filter((c): c is number => c !== null);
+	if (!credits.length) return null;
+	const credit = credits.reduce((a, b) => a + b, 0);
+	const score = credit / credits.length;
+	return { counted: credits.length, credit, score, mark: markFor(score) };
+}
+
+/**
  * Pair loose files into test cases. A file is a ref if it sits in a `ref/` folder (or,
- * with no folder to go by, checks `source_exits`), otherwise an input. Groups by the
+ * with no folder to go by, checks `source_exits`), otherwise an input; `console.N.txt`
+ * (beside the inputs) is test.N's console input. Groups by the
  * folder holding `input/` and `ref/`, so a whole lab zip becomes one suite per part.
  */
 export function collectTests(files: { path: string; text: string }[]) {
@@ -592,6 +711,7 @@ export function collectTests(files: { path: string; text: string }[]) {
 
 	for (const { path, text } of files) {
 		const normal = path.replace(/\\/g, "/");
+		const consoleOf = CONSOLE_NAME.exec(normal);
 		const m =
 			TEST_NAME.exec(normal) ?? /(?:^|\/)([^/]+)\.txt$/i.exec(normal);
 		if (!m || !isTestPath(normal, text)) continue;
@@ -599,16 +719,21 @@ export function collectTests(files: { path: string; text: string }[]) {
 		const parts = normal.split("/").slice(0, -1);
 		const folder = parts.at(-1)?.toLowerCase();
 		const inFolder = folder === "ref" || folder === "input";
-		const isRef = inFolder
-			? folder === "ref"
-			: /^\s*CONF\s+(?:\w+\s+)?[SU]\s+source_exits\b/im.test(text);
+		// Console output isn't checked, so a console file under ref/ means nothing.
+		if (consoleOf && folder === "ref") continue;
+		const isRef =
+			!consoleOf &&
+			(inFolder
+				? folder === "ref"
+				: /^\s*CONF\s+(?:\w+\s+)?[SU]\s+source_exits\b/im.test(text));
 		const suite = (inFolder ? parts.slice(0, -1) : parts).join("/");
 
 		const cases = suites.get(suite) ?? new Map<string, TestCase>();
 		suites.set(suite, cases);
-		const name = m[1]!;
+		const name = consoleOf ? `test.${consoleOf[1]}` : m[1]!;
 		const test = cases.get(name) ?? { name };
-		if (isRef) test.ref = text;
+		if (consoleOf) test.console = text;
+		else if (isRef) test.ref = text;
 		else test.input = text;
 		cases.set(name, test);
 	}

@@ -57,6 +57,10 @@
 	@apply flex flex-row flex-wrap items-center justify-between gap-x-[.75rem] gap-y-[.25rem] text-[.8rem] text-neutral-500;
 }
 
+.score {
+	@apply flex flex-row items-center gap-[.35rem] tabular-nums font-[600] text-black dark:text-white;
+}
+
 .rerun {
 	@apply flex flex-row items-center gap-[.3rem] font-[600] text-amber-600 dark:text-amber-400 hover:underline;
 }

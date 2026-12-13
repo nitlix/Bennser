@@ -14,6 +14,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * they ran against so the panel can show them as out of date after an edit.
  */
 const PREFIX = "bennser:tests:";
+/** The ref field each program's ABI check is in (Output2 in Lab 4 part 4), if any. */
+const ABI_PREFIX = "bennser:testsAbi:";
+
+export function readAbi(name: string) {
+	try {
+		return localStorage.getItem(ABI_PREFIX + name);
+	} catch {
+		return null;
+	}
+}
+
+function writeAbi(name: string, abi: string | null) {
+	try {
+		if (abi) localStorage.setItem(ABI_PREFIX + name, abi);
+		else localStorage.removeItem(ABI_PREFIX + name);
+	} catch {}
+}
 
 export function readTests(name: string): TestCase[] {
 	try {
@@ -25,7 +42,8 @@ export function readTests(name: string): TestCase[] {
 			(t): t is TestCase =>
 				typeof t?.name === "string" &&
 				(t.input === undefined || typeof t.input === "string") &&
-				(t.ref === undefined || typeof t.ref === "string"),
+				(t.ref === undefined || typeof t.ref === "string") &&
+				(t.console === undefined || typeof t.console === "string"),
 		);
 	} catch {
 		return [];
@@ -57,12 +75,24 @@ export type TestRun = { source: string; results: Map<string, TestResult> };
 export function useTests(fileName: string) {
 	const [tests, setTests] = useState<TestCase[]>([]);
 	const [run, setRun] = useState<TestRun | null>(null);
+	const [abi, setAbiState] = useState<string | null>(null);
 	/** Tests queued or running in the current pass. */
 	const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 	/** Bumped when a pass must stop (another program opened, tests cleared). */
 	const generation = useRef(0);
 
-	const reload = useCallback(() => setTests(readTests(fileName)), [fileName]);
+	const reload = useCallback(() => {
+		setTests(readTests(fileName));
+		setAbiState(readAbi(fileName));
+	}, [fileName]);
+
+	const setAbi = useCallback(
+		(next: string | null) => {
+			writeAbi(fileName, next);
+			setAbiState(next);
+		},
+		[fileName],
+	);
 
 	// Another program opened (or renamed): show its tests, drop the old results.
 	useEffect(() => {
@@ -74,7 +104,9 @@ export function useTests(fileName: string) {
 
 	const clear = useCallback(() => {
 		writeTests(fileName, []);
+		writeAbi(fileName, null);
 		setTests([]);
+		setAbiState(null);
 		setRun(null);
 		setPending(new Set());
 		generation.current++;
@@ -96,6 +128,9 @@ export function useTests(fileName: string) {
 		if (!moving.length) return;
 		mergeTests(to, moving);
 		writeTests(from, []);
+		const abi = readAbi(from);
+		if (abi) writeAbi(to, abi);
+		writeAbi(from, null);
 	}, []);
 
 	/**
@@ -129,7 +164,18 @@ export function useTests(fileName: string) {
 		[tests],
 	);
 
-	return { tests, run, pending, reload, clear, remove, move, runAll };
+	return {
+		tests,
+		run,
+		pending,
+		abi,
+		setAbi,
+		reload,
+		clear,
+		remove,
+		move,
+		runAll,
+	};
 }
 
 export type TestsApi = ReturnType<typeof useTests>;

@@ -13,6 +13,9 @@ import {
 	Machine,
 	parseTestFile,
 	runTest,
+	scoreTests,
+	abiCandidates,
+	testCredit,
 	runWithInputs,
 	showField,
 	type StepTrace,
@@ -46,8 +49,12 @@ Run options:
       --show <a0,var,…>  print registers / memory at the end (name[:size])
       --expect <file>    check an autorunner ref file at the end (exit 3 on mismatch)
 
-Test options (riscvauto layout: input/test.N.txt + ref/test.N.txt beside the .s):
+Test options (riscvauto layout: input/test.N.txt + ref/test.N.txt beside the .s,
+input/console.N.txt for console input):
   -n, --test-no <1,5>    only these tests
+      --abi <name>       the ABI check buffer (e.g. Output2): halves a test's score when
+                         wrong instead of counting as a value
+  -i, --input <text>     console input for tests without a console.N.txt
       --tests <dir>      folder holding input/ and ref/ (default: the .s's folder)
       --json <file>      write results as JSON
   -m, --max-steps <n>    step limit per test (default 10,000,000)
@@ -102,6 +109,7 @@ function parseFlags() {
 				def: { type: "string", short: "D", multiple: true },
 				harness: { type: "string", multiple: true },
 				"test-no": { type: "string", short: "n" },
+				abi: { type: "string" },
 				tests: { type: "string" },
 				json: { type: "string" },
 				help: { type: "boolean", short: "h" },
@@ -508,15 +516,34 @@ async function test(path: string) {
 	process.stderr.write(
 		`\n${failed ? c.red(`${failed} failed`) : checked ? c.green("all passed") : c.yellow("nothing checked")} ${c.dim(`· ${passed}/${checked} passed${unchecked ? ` · ${unchecked} with no ref` : ""}`)}\n`,
 	);
+	const abi = flags.abi;
+	if (
+		abi &&
+		!abiCandidates(tests).some((n) => n.toLowerCase() === abi.toLowerCase())
+	)
+		process.stderr.write(
+			c.yellow(
+				`warning: no ref has a BFR/MEM check named ${abi}, so --abi changes nothing\n`,
+			),
+		);
+	const score = scoreTests(results, { abi });
+	const pct = (x: number) => `${Math.round(x * 100)}%`;
+	if (score)
+		process.stderr.write(
+			`score ${c.bold(pct(score.score))} ${c.dim(`(partial credit per REG/MEM/BFR value${abi ? `, ${abi} wrong halves` : ""})`)} → est. mark ${c.bold(pct(score.mark))}\n`,
+		);
 
 	if (flags.json) {
 		const json = {
 			file: path,
 			passed,
 			failed,
+			score: score?.score ?? null,
+			mark: score?.mark ?? null,
 			tests: results.map((r) => ({
 				name: r.name,
 				ok: r.ok,
+				credit: testCredit(r, { abi }),
 				reason: r.outcome?.returned ? "returned" : r.outcome?.reason,
 				steps: r.outcome?.steps,
 				errors: r.errors,

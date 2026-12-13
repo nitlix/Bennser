@@ -3,6 +3,7 @@
 import type { AssembleError } from "@bennser/asm/browser";
 import {
 	applyInputs,
+	consoleInput,
 	type Kmd,
 	Machine,
 	parseTestFile,
@@ -259,11 +260,15 @@ export function useMachine(initialSource: string) {
 	 * point), paused there so it can be stepped. Returns the input's problems, if any.
 	 */
 	const loadTest = useCallback(
-		async (input: string | undefined): Promise<string[] | false> => {
+		async (
+			input: string | undefined,
+			console?: string,
+		): Promise<string[] | false> => {
 			setRunning(null);
 			const kmd = await kmdNow();
 			if (!kmd) return false;
 			machine.loadKmd(kmd);
+			if (console) machine.input(consoleInput(console));
 			const parsed = parseTestFile(input ?? "");
 			const applied = applyInputs(machine, parsed);
 			callTrapRef.current = applied.emulatedCall;

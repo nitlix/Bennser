@@ -248,6 +248,17 @@ export default function ({
 				)}
 			</section>
 
+			{test.console !== undefined && (
+				<section className={s.section}>
+					<h3>Console input</h3>
+					{test.console ? (
+						<pre className={s.output}>{test.console}</pre>
+					) : (
+						<p className={s.muted}>Empty.</p>
+					)}
+				</section>
+			)}
+
 			{!!result?.output && (
 				<section className={s.section}>
 					<h3>Output</h3>

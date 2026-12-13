@@ -1,5 +1,6 @@
 "use client";
 
+import { abiCandidates, scoreTests, type TestResult } from "@bennser/core";
 import { useEffect, useState } from "react";
 import {
 	LuCheck,
@@ -10,6 +11,7 @@ import {
 	LuListChecks,
 	LuPlay,
 	LuRotateCw,
+	LuShieldCheck,
 	LuTrash2,
 	LuUpload,
 } from "react-icons/lu";
@@ -61,6 +63,8 @@ function tally(statuses: Status[]) {
 		.join(" · ");
 }
 
+const percent = (x: number) => `${Math.round(x * 100)}%`;
+
 /**
  * Autorunner tests for the open program. A bar across the top shows every test's state
  * (click a segment to open it); three views of the same tests: List, Grid and Split.
@@ -85,6 +89,13 @@ export default function ({ tests, api, onImport }: Props) {
 	const running = pending.size > 0;
 	const ran = statuses.some((st) => st !== "idle");
 	const current = VIEWS.find((v) => v.id === view)!;
+	const candidates = abiCandidates(tests.tests);
+	// Only once every test has a result from this run: a partial run would mislead.
+	const all = tests.tests.map((t) => run?.results.get(t.name));
+	const score =
+		!running && all.every(Boolean)
+			? scoreTests(all as TestResult[], { abi: tests.abi })
+			: null;
 
 	async function runTests(only?: string[]) {
 		const kmd = await api.kmdNow();
@@ -104,7 +115,7 @@ export default function ({ tests, api, onImport }: Props) {
 			onRun: () => runTests([name]),
 			onLoad: async () => {
 				const test = tests.tests.find((t) => t.name === name);
-				const errors = await api.loadTest(test?.input);
+				const errors = await api.loadTest(test?.input, test?.console);
 				setLoadErrors({ ...loadErrors, [name]: errors || [] });
 				if (errors) setLoaded(name);
 			},
@@ -144,6 +155,40 @@ export default function ({ tests, api, onImport }: Props) {
 							/>
 							<v.icon size={16} className="shrink-0" />
 							{v.name}
+						</MenuItem>
+					))
+				}
+			</Menu>
+			<Menu
+				icon
+				size="small"
+				align="right"
+				label={<LuShieldCheck size={16} />}
+				title={
+					tests.abi
+						? `ABI check: ${tests.abi}`
+						: "ABI check: none (for the score)"
+				}
+			>
+				{(close) =>
+					[null, ...candidates].map((name) => (
+						<MenuItem
+							key={name ?? ""}
+							role="menuitemradio"
+							aria-checked={name === tests.abi}
+							onClick={() => {
+								tests.setAbi(name);
+								close();
+							}}
+						>
+							<LuCheck
+								size={16}
+								className={twMerge(
+									"shrink-0 text-amber-500",
+									name !== tests.abi && "invisible",
+								)}
+							/>
+							{name ?? "No ABI check"}
 						</MenuItem>
 					))
 				}
@@ -217,17 +262,34 @@ export default function ({ tests, api, onImport }: Props) {
 								? tally(statuses)
 								: `${tests.tests.length} tests, not run yet`}
 						</span>
-						{stale && !running && (
-							<button
-								type="button"
-								className={s.rerun}
-								onClick={() => runTests()}
-								disabled={api.busy}
-							>
-								<LuRotateCw size={12} />
-								Source changed: re-run
-							</button>
-						)}
+						<div className="flex flex-row flex-wrap items-center gap-x-[.75rem]">
+							{score && (
+								<span
+									className={twMerge(
+										s.score,
+										stale && "opacity-40",
+									)}
+									title={`${+score.credit.toFixed(2)} of ${score.counted} tests passed, counting each partly passed test by its share of right REG/MEM/BFR values (a wrong source_exits scores 0${tests.abi ? `; ${tests.abi} is the ABI check: it isn't counted, and when it's wrong the test's score halves` : "; pick the ABI check buffer from the shield menu, if the part has one"}). On the Programming Test's curve that's about ${percent(score.mark)} of the part's marks.`}
+								>
+									Score {percent(score.score)}
+									<span className="text-neutral-400 dark:text-neutral-500">
+										→
+									</span>
+									est. mark {percent(score.mark)}
+								</span>
+							)}
+							{stale && !running && (
+								<button
+									type="button"
+									className={s.rerun}
+									onClick={() => runTests()}
+									disabled={api.busy}
+								>
+									<LuRotateCw size={12} />
+									Source changed: re-run
+								</button>
+							)}
+						</div>
 					</div>
 				</div>
 			)}
