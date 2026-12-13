@@ -230,7 +230,9 @@ export default function () {
 		}
 
 		if (first) show(firstName!, first.text);
-		else tests.reload();
+		// Reopening the same name doesn't change files.name, so useTests won't reload by
+		// itself; a different name reloads again once the rename lands.
+		tests.reload();
 		if (rest.length > full.length) setSaveCount((n) => n + 1);
 		if (suites.size && !layout.visible.has("tests")) layout.show("tests");
 		if (full.length)
