@@ -24,7 +24,8 @@ export type Kmd = {
 	sourceAt: Map<number, KmdLine>;
 };
 
-const LINE = /^([0-9A-Fa-f]{8}):\s?((?:[0-9A-Fa-f]{2,8} )*)\s*;\s?(.*)$/;
+// Chunks are space-separated; halfwords (defh) are separated by two spaces.
+const LINE = /^([0-9A-Fa-f]{8}):\s?((?:[0-9A-Fa-f]{2,8} +)*)\s*;\s?(.*)$/;
 /** Optional label, then a data directive. */
 const DATA_DIRECTIVE =
 	/^\s*(?:[\w.%]+:?\s+)?(?:def[bhws]|dc[bwd]|ds|byte|half|halfword|word|double|doubleword|align)\b/i;

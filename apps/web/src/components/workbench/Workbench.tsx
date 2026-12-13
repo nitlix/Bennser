@@ -18,7 +18,7 @@ import Tests from "./Tests";
 import Toolbar from "./Toolbar";
 import { LuUpload } from "react-icons/lu";
 import { twMerge } from "tailwind-merge";
-import { collectTests, isTestFile } from "@bennser/core";
+import { collectTests, isTestPath } from "@bennser/core";
 import { isZip, unzip } from "./unzip";
 import { type PickedFile, useFileDrop } from "./useFileDrop";
 import { DEFAULT_NAME, MAX_IMPORT, normaliseName, useFiles } from "./useFiles";
@@ -81,8 +81,7 @@ async function readImports(list: PickedFile[]) {
 		else texts.push({ path, text, fromZip: false });
 	}
 
-	const isTest = (f: TextFile) =>
-		/\.txt$/i.test(f.path) && isTestFile(f.text);
+	const isTest = (f: TextFile) => isTestPath(f.path, f.text);
 	const tests = texts.filter(isTest);
 	// Inside a zip only .s/.asm count as programs (not READMEs and the like).
 	const programs = texts

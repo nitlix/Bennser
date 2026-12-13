@@ -151,3 +151,71 @@ describe("runTest", () => {
 		expect(r.errors.join("\n")).toContain("Input0");
 	});
 });
+
+describe("regressions", () => {
+	const asm = async (source: string) => {
+		const result = await assemble(source);
+		if (!result.ok) throw new Error(result.log);
+		return result.kmd;
+	};
+
+	test("a test file with a bad line is kept and fails, not dropped", async () => {
+		const suites = collectTests([
+			{
+				path: "ref/test.1.txt",
+				text: "REG WORD S a0 ---> 9\nREG WORD S a1 --> 3",
+			},
+			{ path: "notes.txt", text: "hello --> world" },
+		]);
+		const [t] = suites.get("")!;
+		expect(t!.ref).toBeDefined();
+		expect(suites.size).toBe(1);
+		const r = runTest(await asm("\tli a7, 5\n\tecall\n"), t!);
+		expect(r.ok).toBe(false);
+		expect(r.errors[0]).toContain("ref/test.1.txt:2");
+	});
+
+	test("with a harness, the function returning counts as source_exits false", async () => {
+		const kmd = await asm(
+			"start\tcall inc\n\tli a7, 5\n\tecall\n\tORG 0x1000\ninc\taddi a0, a0, 1\n\tret\n",
+		);
+		const r = runTest(kmd, {
+			name: "t",
+			input: "CONF U entry_point ---> start\nCONF U target_fnct ---> inc",
+			ref: "CONF U source_exits ---> false\nREG WORD S a0 ---> 1",
+		});
+		expect(r.errors).toEqual([]);
+		expect(r.ok).toBe(true);
+	});
+
+	test("an emulated call exiting through a helper below it counts as exiting", async () => {
+		const kmd = await asm(
+			"low\tli a7, 5\n\tecall\n\tORG 0x1000\ncallslow\tj low\n",
+		);
+		const r = runTest(kmd, {
+			name: "t",
+			input: "CONF U target_fnct ---> callslow",
+			ref: "CONF U source_exits ---> true",
+		});
+		expect(r.ok).toBe(true);
+	});
+
+	test("strings with a word size round-trip", async () => {
+		const kmd = await asm("\tli a7, 5\n\tecall\nbuf\tdefs 16\n");
+		const r = runTest(kmd, {
+			name: "t",
+			input: 'BFR WORD U buf ---> "ab"',
+			ref: 'BFR WORD U buf ---> "ab"',
+		});
+		expect(r.ok).toBe(true);
+	});
+
+	test("defh rows with several values load (two-space KMD chunks)", async () => {
+		const kmd = await asm("h\tdefh 0x1234, 0x5678\n");
+		const r = runTest(kmd, {
+			name: "t",
+			ref: "MEM HALF U h ---> 0x1234\nMEM WORD U h ---> 0x56781234",
+		});
+		expect(r.fields.map((f) => f.got)).toEqual(["0x1234", "0x56781234"]);
+	});
+});

@@ -339,6 +339,11 @@ export function useMachine(initialSource: string) {
 			why = machine.step();
 			if (machine.history.at(-1) !== top) executed++;
 			if (why) break;
+			// A test's target_fnct call just returned to the trap: even a single step stops.
+			if (callTrapRef.current && machine.cpu.pc === RETURN_SENTINEL) {
+				why = "breakpoint";
+				break;
+			}
 			if (stepSize > 1 && machine.cpu.trapped) {
 				why = "breakpoint";
 				break;

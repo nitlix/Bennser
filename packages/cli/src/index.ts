@@ -6,6 +6,7 @@ import { assemble } from "@bennser/asm";
 import {
 	ABI_NAMES,
 	checkField,
+	outcomeOf,
 	collectTests,
 	fieldFromAssignment,
 	hex32,
@@ -81,30 +82,52 @@ const REASONS: Record<StopReason, string> = {
 	"step-limit": "halted: step limit reached (infinite loop?)",
 };
 
-const { values: flags, positionals } = parseArgs({
-	allowPositionals: true,
-	options: {
-		input: { type: "string", short: "i" },
-		regs: { type: "boolean", short: "r" },
-		trace: { type: "boolean", short: "t" },
-		"max-steps": { type: "string", short: "m" },
-		output: { type: "string", short: "o" },
-		set: { type: "string", short: "s", multiple: true },
-		mem: { type: "string", multiple: true },
-		entry: { type: "string", short: "e" },
-		call: { type: "string", short: "c" },
-		load: { type: "string" },
-		show: { type: "string", multiple: true },
-		expect: { type: "string" },
-		def: { type: "string", short: "D", multiple: true },
-		harness: { type: "string", multiple: true },
-		"test-no": { type: "string", short: "n" },
-		tests: { type: "string" },
-		json: { type: "string" },
-		help: { type: "boolean", short: "h" },
-		version: { type: "boolean", short: "v" },
-	},
-});
+function parseFlags() {
+	try {
+		return parseArgs({
+			allowPositionals: true,
+			options: {
+				input: { type: "string", short: "i" },
+				regs: { type: "boolean", short: "r" },
+				trace: { type: "boolean", short: "t" },
+				"max-steps": { type: "string", short: "m" },
+				output: { type: "string", short: "o" },
+				set: { type: "string", short: "s", multiple: true },
+				mem: { type: "string", multiple: true },
+				entry: { type: "string", short: "e" },
+				call: { type: "string", short: "c" },
+				load: { type: "string" },
+				show: { type: "string", multiple: true },
+				expect: { type: "string" },
+				def: { type: "string", short: "D", multiple: true },
+				harness: { type: "string", multiple: true },
+				"test-no": { type: "string", short: "n" },
+				tests: { type: "string" },
+				json: { type: "string" },
+				help: { type: "boolean", short: "h" },
+				version: { type: "boolean", short: "v" },
+			},
+		});
+	} catch (e) {
+		// Unknown or malformed flags: one line, not a stack trace.
+		console.error(
+			`error ${(e as Error).message}\nRun bennser --help for the options.`,
+		);
+		process.exit(1);
+	}
+}
+
+const { values: flags, positionals } = parseFlags();
+
+/** --max-steps as a positive whole number (or the default). */
+function maxStepsFlag(fallback: number) {
+	const raw = flags["max-steps"];
+	if (raw === undefined) return fallback;
+	const n = Number(raw.replace(/[_,]/g, ""));
+	if (!Number.isInteger(n) || n <= 0)
+		fail(`--max-steps needs a positive whole number, got "${raw}"`);
+	return n;
+}
 
 if (flags.version) {
 	console.log(version);
@@ -261,9 +284,37 @@ function printRegs(m: Machine) {
 	);
 }
 
-/** Split `a0=5,buf=[1,2],t1=3` on the commas that start a new assignment. */
-const splitAssignments = (list: string[] | undefined) =>
-	(list ?? []).flatMap((s) => s.split(/,(?=\s*[\w./$]+(?::\w+)?\s*=)/));
+/**
+ * Split `a0=5,buf=[1,2],s="a,b"` on the commas that start a new assignment: outside
+ * quotes and brackets, and followed by `name=` or `name:size=`.
+ */
+function splitAssignments(list: string[] | undefined) {
+	const out: string[] = [];
+	for (const text of list ?? []) {
+		let start = 0;
+		let depth = 0;
+		let quoted = false;
+		for (let i = 0; i < text.length; i++) {
+			const ch = text[i];
+			if (quoted) {
+				if (ch === "\\") i++;
+				else if (ch === '"') quoted = false;
+			} else if (ch === '"') quoted = true;
+			else if (ch === "[") depth++;
+			else if (ch === "]") depth--;
+			else if (
+				ch === "," &&
+				depth === 0 &&
+				/^\s*[\w./$]+(?::\w+)?\s*=/.test(text.slice(i + 1))
+			) {
+				out.push(text.slice(start, i));
+				start = i + 1;
+			}
+		}
+		out.push(text.slice(start));
+	}
+	return out;
+}
 
 /** --load, --entry, --set and --mem as one input file (applied in that order). */
 async function runInputs(): Promise<TestFile | null> {
@@ -315,7 +366,7 @@ async function run(path: string) {
 		onStep: flags.trace ? (t) => printTrace(machine, t) : undefined,
 	});
 
-	const maxSteps = Number(flags["max-steps"] ?? 50_000_000);
+	const maxSteps = maxStepsFlag(50_000_000);
 	// Load + apply inputs with a zero-step run, then keep going below (stdin may refill).
 	const { applied } = runWithInputs(machine, kmd, inputs, { maxSteps: 0 });
 	if (applied.errors.length) fail(applied.errors.join("\n      "));
@@ -343,7 +394,8 @@ async function run(path: string) {
 
 	stdin?.return?.();
 
-	const returned = applied.emulatedCall && reason === "breakpoint";
+	const outcome = outcomeOf(machine, applied, reason, total);
+	const { returned } = outcome;
 	const abnormal = reason !== "stopped" && !returned;
 	if (abnormal || flags.regs || returned) {
 		const what = returned ? "returned" : REASONS[reason];
@@ -361,22 +413,14 @@ async function run(path: string) {
 		const ref = parseTestFile(await readText(flags.expect));
 		for (const e of ref.errors)
 			fail(`${flags.expect}:${e.line}: ${e.message}`);
-		const target = applied.target ?? Infinity;
-		const outcome = {
-			reason,
-			steps: total,
-			returned,
-			exited:
-				reason === "stopped" &&
-				(target === Infinity || (machine.cpu.pc - 4) >>> 0 >= target),
-		};
 		const results = ref.fields.map((f) => checkField(machine, f, outcome));
 		printFields(results);
 		if (results.some((r) => !r.ok)) process.exit(3);
 		process.stderr.write(c.green(`all ${results.length} checks passed\n`));
 	}
 
-	process.exit(abnormal && !flags.expect ? 2 : 0);
+	// Checks pass or not, an abnormal stop (step limit, stall, …) is still exit 2.
+	process.exit(abnormal ? 2 : 0);
 }
 
 function printFields(fields: TestResult["fields"], onlyFailures = false) {
@@ -411,6 +455,8 @@ async function readTests(dir: string) {
 }
 
 async function test(path: string) {
+	// Assemble first: a missing or broken program is the first thing to report.
+	const kmd = await toKmd(path);
 	const dir = resolve(flags.tests ?? dirname(path));
 	let tests = await readTests(dir);
 	if (!tests.length)
@@ -426,8 +472,7 @@ async function test(path: string) {
 		if (!tests.length) fail(`no tests match --test-no ${flags["test-no"]}`);
 	}
 
-	const kmd = await toKmd(path);
-	const maxSteps = Number(flags["max-steps"] ?? 10_000_000);
+	const maxSteps = maxStepsFlag(10_000_000);
 	const stdin = flags.input?.replace(/\\n/g, "\n");
 	const results = tests.map((t) => runTest(kmd, t, { maxSteps, stdin }));
 
@@ -457,9 +502,11 @@ async function test(path: string) {
 	}
 
 	const passed = results.filter((r) => r.ok).length;
+	const unchecked = results.filter((r) => r.ok === null).length;
+	const checked = results.length - unchecked;
 	const failed = results.filter((r) => r.ok === false).length;
 	process.stderr.write(
-		`\n${failed ? c.red(`${failed} failed`) : c.green("all passed")} ${c.dim(`· ${passed}/${results.length} passed`)}\n`,
+		`\n${failed ? c.red(`${failed} failed`) : checked ? c.green("all passed") : c.yellow("nothing checked")} ${c.dim(`· ${passed}/${checked} passed${unchecked ? ` · ${unchecked} with no ref` : ""}`)}\n`,
 	);
 
 	if (flags.json) {

@@ -41,6 +41,8 @@ export type TestField = {
 export type TestFileError = { line: number; message: string };
 export type TestFile = { fields: TestField[]; errors: TestFileError[] };
 
+const TEST_NAME = /(?:^|\/)(test\.[^/]*?)\.txt$/i;
+
 const LINE =
 	/^\s*(REG|MEM|BFR|CONF)\s+(?:(BYTE|HALF|WORD)\s+)?([SU])\s+(\S+)\s*--->\s*(.*?)\s*$/i;
 const NUMBER = /^[+-]?(?:0x[0-9a-f]+|0b[01]+|\d+)$/i;
@@ -149,6 +151,21 @@ export function parseTestFile(text: string): TestFile {
 export function isTestFile(text: string) {
 	const { fields, errors } = parseTestFile(text);
 	return fields.length > 0 && errors.length === 0;
+}
+
+/**
+ * Whether a file should be treated as a test file. One in an `input/` or `ref/` folder, or
+ * named `test.N.txt`, counts as soon as it has a `--->` line, so a typo is reported when
+ * the test runs instead of the whole file vanishing (and its checks with it). Anything
+ * else must parse cleanly.
+ */
+export function isTestPath(path: string, text: string) {
+	const normal = path.replace(/\\/g, "/");
+	if (!/\.txt$/i.test(normal)) return false;
+	const folder = normal.split("/").at(-2)?.toLowerCase();
+	const named =
+		folder === "input" || folder === "ref" || TEST_NAME.test(normal);
+	return named ? text.includes("--->") : isTestFile(text);
 }
 
 /** `x6/t1`, `t1`, `x6`, `fp`, `pc` → register index, "pc", or null. */
@@ -285,7 +302,7 @@ export function applyInputs(machine: Machine, file: TestFile): ApplyResult {
 			continue;
 		}
 		if (v.type !== "number") {
-			errors.push(`${field.name} needs a number`);
+			errors.push(`${field.name} is a register: give it one number`);
 			continue;
 		}
 		if (reg === "pc") machine.cpu.pcWrite(v.value);
@@ -389,7 +406,8 @@ export function checkField(
 		if (field.name !== "source_exits")
 			return fail(`unknown check CONF ${field.name}`);
 		if (v.type !== "bool") return fail("source_exits needs true or false");
-		const clean = outcome.exited || outcome.returned;
+		// Ended normally: by an ecall 5 (the code's own or a harness's) or by returning.
+		const clean = outcome.reason === "stopped" || outcome.returned;
 		const got = clean ? String(outcome.exited) : outcome.reason;
 		return { field, ok: clean && outcome.exited === v.value, got };
 	}
@@ -397,7 +415,8 @@ export function checkField(
 	if (field.kind === "REG") {
 		const reg = registerIndex(field.name);
 		if (reg === null) return fail(`${field.name} isn't a register`);
-		if (v.type !== "number") return fail(`${field.name} needs a number`);
+		if (v.type !== "number")
+			return fail(`${field.name} is a register: give it one number`);
 		const actual =
 			reg === "pc" ? machine.cpu.pc : machine.cpu.registers[reg]!;
 		return {
@@ -433,8 +452,11 @@ export function checkField(
 	}
 
 	if (v.type === "string") {
-		const want = [...v.text].map((c) => c.charCodeAt(0) & 0xff);
-		const actual = want.map((_, i) => readBytes(machine, address + i, 1));
+		// One unit of the field's size per character, as written by valueBytes.
+		const want = [...v.text].map((c) => mask(c.charCodeAt(0), field.size));
+		const actual = want.map((_, i) =>
+			mask(readBytes(machine, address + i * n, n), field.size),
+		);
 		return {
 			field,
 			ok: actual.every((a, i) => a === want[i]),
@@ -490,15 +512,29 @@ export function runWithInputs(
 	if (applied.errors.length) return { applied, outcome: null };
 
 	const { reason, steps } = machine.run(maxSteps);
+	return { applied, outcome: outcomeOf(machine, applied, reason, steps) };
+}
+
+/**
+ * How a run ended, for `source_exits`. Without a harness every ecall 5 is the program's
+ * own. With one (entry_point + target_fnct), only an ecall 5 from target_fnct up counts:
+ * the harness sits below the student's code, which starts at ORG 0x1000.
+ */
+export function outcomeOf(
+	machine: Machine,
+	applied: ApplyResult,
+	reason: StopReason,
+	steps: number,
+): RunOutcome {
 	const returned =
-		reason === "breakpoint" && machine.cpu.pc === RETURN_SENTINEL;
-	// With a harness calling target_fnct, only an ecall 5 in the student's code counts:
-	// the code from target_fnct up (the harness sits below it, under ORG 0x1000).
+		applied.emulatedCall &&
+		reason === "breakpoint" &&
+		machine.cpu.pc === RETURN_SENTINEL;
+	const harness = applied.target !== null && !applied.emulatedCall;
 	const ecallAt = (machine.cpu.pc - 4) >>> 0;
 	const exited =
-		reason === "stopped" &&
-		(applied.target === null || ecallAt >= applied.target);
-	return { applied, outcome: { reason, steps, returned, exited } };
+		reason === "stopped" && (!harness || ecallAt >= applied.target!);
+	return { reason, steps, returned, exited };
 }
 
 /** Run one test case against an assembled program. */
@@ -546,8 +582,6 @@ export function runTest(
 	};
 }
 
-const TEST_NAME = /(?:^|\/)(test\.[^/]*?)\.txt$/i;
-
 /**
  * Pair loose files into test cases. A file is a ref if it sits in a `ref/` folder (or,
  * with no folder to go by, checks `source_exits`), otherwise an input. Groups by the
@@ -560,7 +594,7 @@ export function collectTests(files: { path: string; text: string }[]) {
 		const normal = path.replace(/\\/g, "/");
 		const m =
 			TEST_NAME.exec(normal) ?? /(?:^|\/)([^/]+)\.txt$/i.exec(normal);
-		if (!m || !isTestFile(text)) continue;
+		if (!m || !isTestPath(normal, text)) continue;
 
 		const parts = normal.split("/").slice(0, -1);
 		const folder = parts.at(-1)?.toLowerCase();
