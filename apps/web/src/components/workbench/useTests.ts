@@ -6,7 +6,7 @@ import {
 	type TestCase,
 	type TestResult,
 } from "@bennser/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Autorunner tests (input/test.N.txt + ref/test.N.txt) attached to a program, saved per
@@ -57,6 +57,10 @@ export type TestRun = { source: string; results: Map<string, TestResult> };
 export function useTests(fileName: string) {
 	const [tests, setTests] = useState<TestCase[]>([]);
 	const [run, setRun] = useState<TestRun | null>(null);
+	/** Tests queued or running in the current pass. */
+	const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+	/** Bumped when a pass must stop (another program opened, tests cleared). */
+	const generation = useRef(0);
 
 	const reload = useCallback(() => setTests(readTests(fileName)), [fileName]);
 
@@ -64,12 +68,16 @@ export function useTests(fileName: string) {
 	useEffect(() => {
 		reload();
 		setRun(null);
+		setPending(new Set());
+		generation.current++;
 	}, [reload]);
 
 	const clear = useCallback(() => {
 		writeTests(fileName, []);
 		setTests([]);
 		setRun(null);
+		setPending(new Set());
+		generation.current++;
 	}, [fileName]);
 
 	const remove = useCallback(
@@ -90,22 +98,38 @@ export function useTests(fileName: string) {
 		writeTests(from, []);
 	}, []);
 
-	/** Run some (default: all) tests against assembled KMD; each gets a fresh machine. */
+	/**
+	 * Run some (default: all) tests against assembled KMD; each gets a fresh machine. One
+	 * test per task, so the panel shows each result as it lands instead of freezing.
+	 */
 	const runAll = useCallback(
-		(kmd: string, source: string, only?: string[]) => {
-			const results = new Map(
-				run?.source === source ? run.results : undefined,
-			);
-			for (const t of tests) {
-				if (only && !only.includes(t.name)) continue;
-				results.set(t.name, runTest(kmd, t));
+		async (kmd: string, source: string, only?: string[]) => {
+			const id = ++generation.current;
+			const queue = tests.filter((t) => !only || only.includes(t.name));
+			const keep = (prev: TestRun | null) =>
+				new Map(prev?.source === source ? prev.results : undefined);
+			setRun((prev) => ({ source, results: keep(prev) }));
+			setPending(new Set(queue.map((t) => t.name)));
+			for (const t of queue) {
+				await new Promise((done) => setTimeout(done, 0));
+				if (generation.current !== id) return;
+				const result = runTest(kmd, t);
+				setRun((prev) => {
+					const results = keep(prev);
+					results.set(t.name, result);
+					return { source, results };
+				});
+				setPending((prev) => {
+					const next = new Set(prev);
+					next.delete(t.name);
+					return next;
+				});
 			}
-			setRun({ source, results });
 		},
-		[tests, run],
+		[tests],
 	);
 
-	return { tests, run, reload, clear, remove, move, runAll };
+	return { tests, run, pending, reload, clear, remove, move, runAll };
 }
 
 export type TestsApi = ReturnType<typeof useTests>;

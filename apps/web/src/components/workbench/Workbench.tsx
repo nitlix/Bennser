@@ -38,11 +38,17 @@ const baseOf = (path: string) => path.split("/").at(-1) ?? path;
 const byPath = (a: { path: string }, b: { path: string }) =>
 	a.path.localeCompare(b.path, undefined, { numeric: true });
 
-type TextFile = { path: string; text: string; fromZip: boolean };
+/** Inside a folder or zip: only .s/.asm are programs, and junk is skipped quietly. */
+type TextFile = { path: string; text: string; bundled: boolean };
+
+/** macOS and editor leftovers: `.DS_Store`, `._x` forks, `__MACOSX/`, any dotfile. */
+const JUNK = /(^|\/)(__MACOSX\/|\.[^/]*$)/;
 
 /**
- * Read picked or dropped files as text, unpacking zips. Binary files (NULs) are skipped:
- * quietly inside a zip (PDFs, the lab's .obj harnesses), listed otherwise.
+ * Read picked or dropped files as text, unpacking zips. A file inside a dropped folder or
+ * a zip is part of a bundle (a lab part: `part5/part5.s`, `input/`, `ref/`, maybe a
+ * Bennett `.kmd` or `.obj` beside it): there only .s/.asm count as programs, and binaries
+ * and dotfiles are skipped quietly. Loose files are taken as they are, binaries listed.
  */
 async function readImports(list: PickedFile[]) {
 	const texts: TextFile[] = [];
@@ -50,6 +56,8 @@ async function readImports(list: PickedFile[]) {
 	const decoder = new TextDecoder();
 
 	for (const { file, path } of list) {
+		const bundled = path.includes("/");
+		if (bundled && JUNK.test(path)) continue;
 		if (file.size > MAX_ZIP) {
 			skipped.push(path);
 			continue;
@@ -57,7 +65,7 @@ async function readImports(list: PickedFile[]) {
 		// Folders and unreadable files reject.
 		const buffer = await file.arrayBuffer().catch(() => null);
 		if (!buffer) {
-			skipped.push(path);
+			if (!bundled) skipped.push(path);
 			continue;
 		}
 		const bytes = new Uint8Array(buffer);
@@ -70,22 +78,22 @@ async function readImports(list: PickedFile[]) {
 					texts.push({
 						path: `${path}/${e.path}`,
 						text,
-						fromZip: true,
+						bundled: true,
 					});
 			}
 			continue;
 		}
 		const text = decoder.decode(bytes);
-		if (file.size > MAX_IMPORT || text.includes("\u0000"))
-			skipped.push(path);
-		else texts.push({ path, text, fromZip: false });
+		if (file.size <= MAX_IMPORT && !text.includes("\u0000"))
+			texts.push({ path, text, bundled });
+		else if (!bundled || PROGRAM.test(path)) skipped.push(path);
 	}
 
 	const isTest = (f: TextFile) => isTestPath(f.path, f.text);
 	const tests = texts.filter(isTest);
-	// Inside a zip only .s/.asm count as programs (not READMEs and the like).
+	// Inside a folder or zip only .s/.asm count as programs (not .kmd, READMEs…).
 	const programs = texts
-		.filter((f) => !isTest(f) && (!f.fromZip || PROGRAM.test(f.path)))
+		.filter((f) => !isTest(f) && (!f.bundled || PROGRAM.test(f.path)))
 		.sort(byPath);
 	return { programs, tests, skipped };
 }
@@ -113,6 +121,7 @@ export default function () {
 		[files, tests.move],
 	);
 	const testPicker = useRef<HTMLInputElement>(null);
+	const folderPicker = useRef<HTMLInputElement>(null);
 	const { machine, lastTrace } = api;
 	const kmd = machine.kmd;
 	const [fontSize, setFontSize] = useStored(
@@ -232,6 +241,20 @@ export default function () {
 	}
 
 	const dropping = useFileDrop((list) => importFiles(list, true));
+
+	/** Import files… / Import folder… from the Tests panel; folders keep their paths. */
+	function picked(e: React.ChangeEvent<HTMLInputElement>) {
+		const list = [...(e.target.files ?? [])];
+		e.target.value = "";
+		if (list.length)
+			importFiles(
+				list.map((file) => ({
+					file,
+					path: file.webkitRelativePath || file.name,
+				})),
+				false,
+			);
+	}
 
 	// ⌘S / Ctrl+S save and ⌘↵ run anywhere; outside text fields: → step, ← back, space run/pause.
 	useEffect(() => {
@@ -367,7 +390,9 @@ export default function () {
 			<Tests
 				tests={tests}
 				api={api}
-				onImport={() => testPicker.current?.click()}
+				onImport={(folder) =>
+					(folder ? folderPicker : testPicker).current?.click()
+				}
 			/>
 		),
 		memory: () => (
@@ -400,15 +425,15 @@ export default function () {
 				accept=".txt,.zip,.s,.asm,text/plain,application/zip"
 				multiple
 				className="hidden"
-				onChange={(e) => {
-					const picked = [...(e.target.files ?? [])];
-					e.target.value = "";
-					if (picked.length)
-						importFiles(
-							picked.map((file) => ({ file, path: file.name })),
-							false,
-						);
-				}}
+				onChange={picked}
+			/>
+			<input
+				ref={folderPicker}
+				type="file"
+				// Folder picker; React has no typed prop for it.
+				{...{ webkitdirectory: "" }}
+				className="hidden"
+				onChange={picked}
 			/>
 			{dropping && (
 				<div className="fixed inset-[.75rem] z-[90] flex flex-col items-center justify-center gap-[.5rem] rounded-[1rem] border-[1px] border-dashed border-neutral-400 dark:border-neutral-600 bg-white/85 dark:bg-black/85 pointer-events-none">
