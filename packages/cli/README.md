@@ -5,15 +5,15 @@ Run University of Manchester (Bennett) RISC-V assembly from the command line, on
 - The **assembler** is the upstream Bennett assembler compiled to WebAssembly, so it accepts and rejects exactly what Bennett does.
 - The **emulator** is a TypeScript port that is bug-compatible with Bennett's RV32IM core and COMP15111 ecalls.
 
-There's also an in-browser visualiser: [Bennser Web](https://bennser.nitlix.com).
+There's also an in-browser visualiser: [Bennser Web](https://bennser.com).
 
 ## Usage
 
 One-line install (installs Bun first if needed; re-run to update):
 
 ```bash
-curl -fsSL https://bennser.nitlix.com/install | bash        # macOS / Linux
-powershell -c "irm bennser.nitlix.com/install.ps1|iex"     # Windows
+curl -fsSL https://bennser.com/install | bash        # macOS / Linux
+powershell -c "irm bennser.com/install.ps1|iex"     # Windows
 ```
 
 Or straight from npm:

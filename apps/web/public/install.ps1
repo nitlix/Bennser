@@ -1,4 +1,4 @@
-# Bennser installer (Windows):  powershell -c "irm bennser.nitlix.com/install.ps1|iex"
+# Bennser installer (Windows):  powershell -c "irm bennser.com/install.ps1|iex"
 #
 # 1. Installs Bun (https://bun.sh) if it isn't on PATH, using Bun's official installer.
 # 2. Installs the `bennser` npm package into %USERPROFILE%\.bennser (override with BENNSER_INSTALL).

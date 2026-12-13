@@ -4,7 +4,7 @@
 
 export const GITHUB_URL = "https://github.com/nitlix/Bennser";
 
-export const SITE_URL = "https://bennser.nitlix.com";
+export const SITE_URL = "https://bennser.com";
 export const NPM_URL = "https://www.npmjs.com/package/bennser";
 
 /** One-line installers served from apps/web/public (install, install.ps1). */

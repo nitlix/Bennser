@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Bennser installer (macOS / Linux):  curl -fsSL https://bennser.nitlix.com/install | bash
+# Bennser installer (macOS / Linux):  curl -fsSL https://bennser.com/install | bash
 #
 # 1. Installs Bun (https://bun.sh) if it isn't on PATH, using Bun's official installer.
 # 2. Installs the `bennser` npm package into ~/.bennser (override with BENNSER_INSTALL).
 # 3. Puts a `bennser` launcher in ~/.bennser/bin that runs it with Bun, and adds that to PATH.
 #
-# Re-run to update. Pin a version with:  curl -fsSL https://bennser.nitlix.com/install | bash -s 0.1.0
+# Re-run to update. Pin a version with:  curl -fsSL https://bennser.com/install | bash -s 0.1.0
 # Uninstall: rm -rf ~/.bennser and remove the "# bennser" lines from your shell config.
 set -euo pipefail
 
@@ -27,7 +27,7 @@ tildify() { [[ $1 == "$HOME"/* ]] && echo "~${1#"$HOME"}" || echo "$1"; }
 
 case $(uname -s) in
 Darwin | Linux) ;;
-*) error "this installer is for macOS and Linux. On Windows run: powershell -c \"irm bennser.nitlix.com/install.ps1|iex\"" ;;
+*) error "this installer is for macOS and Linux. On Windows run: powershell -c \"irm bennser.com/install.ps1|iex\"" ;;
 esac
 
 # 1. Bun

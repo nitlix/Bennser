@@ -9,6 +9,7 @@ import {
 import { useState } from "react";
 import {
 	LuChevronRight,
+	LuListChecks,
 	LuPlay,
 	LuStepForward,
 	LuTrash2,
@@ -252,17 +253,17 @@ export default function ({ tests, api, onImport }: Props) {
 					{passed}/{results.length}
 				</PillBase>
 			)}
-			<ButtonSecondary
-				size="small"
-				icon
-				onClick={onImport}
-				title="Import tests: input/ and ref/ .txt files, a lab folder or zip (you can also drop them anywhere)"
-				aria-label="Import tests"
-			>
-				<LuUpload size={16} />
-			</ButtonSecondary>
 			{tests.tests.length > 0 && (
 				<>
+					<ButtonSecondary
+						size="small"
+						icon
+						onClick={onImport}
+						title="Import more tests: input/ and ref/ .txt files, a lab folder or zip (you can also drop them anywhere)"
+						aria-label="Import tests"
+					>
+						<LuUpload size={16} />
+					</ButtonSecondary>
 					<ButtonSecondary
 						size="small"
 						icon
@@ -307,14 +308,26 @@ export default function ({ tests, api, onImport }: Props) {
 						/>
 					))
 				) : (
-					<div className="flex flex-col gap-[.5rem] p-[1rem] text-[.875rem] leading-relaxed text-neutral-600 dark:text-neutral-300">
-						<p>No tests for this program yet.</p>
-						<p className="text-neutral-500">
-							Drop autorunner test files anywhere on the page:{" "}
-							<code>input/test.N.txt</code> and{" "}
-							<code>ref/test.N.txt</code>, a lab part's folder, or
-							the whole lab zip. Each part's tests attach to its{" "}
-							<code>.s</code> file.
+					<div className={s.empty}>
+						<span className={s.emptyIcon}>
+							<LuListChecks size={20} />
+						</span>
+						<div className="flex flex-col items-center gap-[.3rem]">
+							<p className="text-[.95rem] font-[600] text-black dark:text-white">
+								No tests yet
+							</p>
+							<p className="text-[.875rem] leading-relaxed text-neutral-500 text-balance">
+								Import the autorunner's input and ref files to
+								check this program against them.
+							</p>
+						</div>
+						<ButtonSecondary onClick={onImport}>
+							<LuUpload size={16} />
+							Import tests
+						</ButtonSecondary>
+						<p className="text-[.8rem] leading-relaxed text-neutral-400 dark:text-neutral-500 text-balance">
+							Or drop a lab folder or zip anywhere on the page.
+							Each part's tests attach to its own program.
 						</p>
 					</div>
 				)}

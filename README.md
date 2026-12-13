@@ -48,8 +48,8 @@ Drop autorunner test files (`input/` + `ref/`, a lab folder or the lab zip) on t
 Install it with one line (installs [Bun](https://bun.sh) too if you don't have it; re-run to update):
 
 ```bash
-curl -fsSL https://bennser.nitlix.com/install | bash                 # macOS / Linux
-powershell -c "irm bennser.nitlix.com/install.ps1|iex"              # Windows
+curl -fsSL https://bennser.com/install | bash                 # macOS / Linux
+powershell -c "irm bennser.com/install.ps1|iex"              # Windows
 ```
 
 It's also on npm as [`bennser`](https://www.npmjs.com/package/bennser) (one bundled file, runs on Node ≥ 18.3 or Bun):
